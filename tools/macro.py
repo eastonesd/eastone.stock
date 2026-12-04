@@ -134,6 +134,11 @@ def main():
             r10["rise_pt"] = round(r10["max"] - r10["start_value"], 2)
             r10["fall_pt"] = round(r10["min"] - r10["start_value"], 2)
         s["us10y"] = r10
+        w = [v for _, v in window(data["taiex"], a, b)]
+        if len(w) > 5:  # 迷你走勢圖：期間內台股 48 點，0＝最低、1＝最高
+            idx = [round(i * (len(w) - 1) / 47) for i in range(48)]
+            lo, hi = min(w), max(w)
+            s["spark"] = [round((w[i] - lo) / (hi - lo), 3) for i in idx]
         out.append(s)
 
     meta = {
