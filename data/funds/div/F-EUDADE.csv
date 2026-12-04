@@ -1,2 +1,2 @@
-exdate,amount
-2026-09-17,0.24
+exdate,amount,income_pct,capital_pct
+2026-09-17,0.24,100,0
