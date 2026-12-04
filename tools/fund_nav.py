@@ -18,7 +18,8 @@
 輸出：
   data/funds/index.json      全部基金清單＋最新淨值（網頁搜尋用）
   data/funds/nav/<id>.csv    每檔基金的淨值歷史：date,nav（日期 YYYY-MM-DD）
-  data/funds/div/<id>.csv    每檔基金的配息紀錄：exdate,amount（除息日、每單位配息）
+  data/funds/div/<id>.csv    每檔基金的配息紀錄：exdate,amount,income_pct,capital_pct
+                             （除息日、每單位配息、配息來自可分配收益的比例%、來自本金的比例%；來源沒公布就空白）
 基金 ID：境內 T-<基金統編>（例 T-18480065），境外 F-<基金代碼>（例 F-AGIF-FV1）
 只用 Python 標準函式庫，不需要安裝任何套件。
 """
@@ -154,6 +155,36 @@ def insurer_accounts():
     return rows, divs
 
 
+def pct(x):
+    """「95.12%」「0.9512」「N/A」→ 95.12／95.12／None（配息組成比例，單位 %）"""
+    t = str(x or "").replace(",", "").strip()
+    if not t or t.upper() in ("N/A", "NA", "-", "--"):
+        return None
+    has_pct = t.endswith("%")
+    try:
+        v = float(t.rstrip("%"))
+    except ValueError:
+        return None
+    if not has_pct and 0 <= v <= 1:
+        v *= 100
+    return round(v, 2) if 0 <= v <= 100 else None
+
+
+def composition(r):
+    """從欄位名稱找「配息來自本金／可分配收益」的比例；兩家來源欄名不同，用關鍵字比對"""
+    cap = inc = None
+    for k, v in r.items():
+        if "本金" in k and cap is None:
+            cap = pct(v)
+        elif ("可分配" in k or "收益" in k) and "金額" not in k and inc is None:
+            inc = pct(v)
+    if cap is None and inc is not None:
+        cap = round(100 - inc, 2)
+    if inc is None and cap is not None:
+        inc = round(100 - cap, 2)
+    return inc, cap
+
+
 def onshore_div():
     raw = fetch(SITCA_DIV_URL)
     try:
@@ -164,7 +195,7 @@ def onshore_div():
     for r in csv.DictReader(io.StringIO(text)):
         code, d, amt = (r.get("基金統編") or "").strip(), iso(r.get("除息日")), num(r.get("每單位分派金額"))
         if code and d and amt:
-            out.append((safe_id("T", code), d, amt))
+            out.append((safe_id("T", code), d, amt, *composition(r)))
     return out
 
 
@@ -174,27 +205,31 @@ def offshore_div():
         r = {k.lstrip("﻿").strip(): v for k, v in r.items()}
         code, d, amt = (r.get("基金代碼") or "").strip(), iso(r.get("除息日")), num(r.get("單位數"))
         if code and d and amt:
-            out.append((safe_id("F", code), d, amt))
+            out.append((safe_id("F", code), d, amt, *composition(r)))
     return out
 
 
 def merge_div(fid, items):
-    """配息紀錄寫入 data/funds/div/<id>.csv（同一個除息日以新的為準），回傳新增筆數"""
+    """配息紀錄寫入 data/funds/div/<id>.csv（同一個除息日以新的為準；組成比例這次沒有就保留舊的），回傳新增筆數"""
     os.makedirs(DIV_DIR, exist_ok=True)
     path = os.path.join(DIV_DIR, fid + ".csv")
     cur = {}
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
             for line in f.read().splitlines()[1:]:
-                d, _, v = line.partition(",")
-                if d and v:
-                    cur[d] = v
+                p = line.split(",")
+                if len(p) >= 2 and p[0] and p[1]:
+                    cur[p[0]] = (p[1], p[2] if len(p) > 2 else "", p[3] if len(p) > 3 else "")
     before = dict(cur)
-    for d, amt in items:
-        cur[d] = f"{amt:.6f}".rstrip("0").rstrip(".")
-    if cur != before:
+    fmt = lambda v: "" if v is None else f"{v:g}"
+    for it in items:
+        d, amt = it[0], it[1]
+        inc, cap = (it[2], it[3]) if len(it) > 3 else (None, None)
+        old = cur.get(d, ("", "", ""))
+        cur[d] = (f"{amt:.6f}".rstrip("0").rstrip("."), fmt(inc) or old[1], fmt(cap) or old[2])
+    if cur != before or (os.path.exists(path) and not open(path, encoding="utf-8").readline().startswith("exdate,amount,income_pct")):
         with open(path, "w", encoding="utf-8", newline="\n") as f:
-            f.write("exdate,amount\n" + "".join(f"{d},{cur[d]}\n" for d in sorted(cur)))
+            f.write("exdate,amount,income_pct,capital_pct\n" + "".join(f"{d},{','.join(cur[d])}\n" for d in sorted(cur)))
     return len(cur) - len(before)
 
 
@@ -206,8 +241,8 @@ def collect_dividends(errors, extra=()):
         try:
             got = fn()
             print(f"{name}：{len(got)} 筆")
-            for fid, d, amt in got:
-                by.setdefault(fid, []).append((d, amt))
+            for fid, d, amt, *comp in got:
+                by.setdefault(fid, []).append((d, amt, *comp))
         except Exception as e:      # 配息抓不到不影響淨值
             errors.append(f"{name}：{e}")
             print(f"！{name} 失敗：{e}", file=sys.stderr)
