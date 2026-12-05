@@ -14,6 +14,14 @@ backfill.txt 格式：一行一檔基金 ID（東石診股網址 #fund/ 後面�
   F-GLIACU     5   # 摩根多重收益 A股穩定月配（補 5 年）
 年數比上次補的多，就會再補一次。
 境外基金會一併補上同期間的配息紀錄（data/funds/div/<id>.csv），用來算含息報酬。
+
+全部基金一起補：backfill.txt 寫一行「ALL 5」＝清單裡每一檔公開基金都補 5 年（類全委帳戶除外）。
+近萬檔一次跑不完，每次最多跑 BUDGET_MIN 分鐘（預設 100），排程每 2 小時接著跑，補過的不會重查。
+最近還有淨值的基金先補，停止申報超過一年的基金略過。
+
+年度含息報酬（115/12/05 起）：同時向觀測站查近 5 個完整年度的年度報酬（投信投顧公會／理柏，含息），
+存成 data/funds/ror/<id>.json：{"src": 來源, "years": {"2021": 12.34, ...}}（單位 %）。
+境內基金沒有歷史配息可查，含息績效以這份年度報酬為準。
 """
 import http.cookiejar, json, os, re, sys, time, urllib.request
 from datetime import date, datetime, timedelta, timezone
@@ -185,33 +193,100 @@ def history(f, start, end):
     return out, None
 
 
+ROR_DIR = os.path.join(FUNDS, "ror")
+
+
+def annual_returns(f):
+    """近 5 個完整年度的年度報酬（含息）。境內 rtn1y＝去年…rtn5y＝5 年前；境外 feeRate1＝5 年前…feeRate5＝去年"""
+    if f["kind"] == "境內":
+        code = f["id"][2:]
+        res = post("/api/onshore/nav-profit/query-rate-of-return", {
+            "queryType": "1", "searchName": "", "orgId": f.get("org") or "", "fundNo": re.sub(r"[A-Z]+$", "", code),
+            "fundClassCode": code, "_pageNum": 1, "_pageSize": 10})
+        rows = ((res or {}).get("data") or {}).get("onshoreRateQuery") or []
+        years = sorted(((res or {}).get("data") or {}).get("dateList") or [], reverse=True)   # 新到舊
+        fields = [f"rtn{i}y" for i in range(1, 6)]
+        src_key = "rtnSor"
+    else:
+        codes = _codes.get(f["id"]) or offshore_codes(f)
+        if not codes:
+            return None
+        res = post("/api/offshore/nav-profit/query-rate-of-return", {
+            "queryType": "1", "searchName": "", **codes, "_pageNum": 1, "_pageSize": 10})
+        rows = ((res or {}).get("data") or {}).get("offshoreQueryResultVO") or []
+        years = sorted(((res or {}).get("data") or {}).get("dateList") or [])                  # 舊到新
+        fields = [f"feeRate{i}" for i in range(1, 6)]
+        src_key = "feeNote"
+    if not rows or len(years) != 5:
+        return None
+    r = rows[0]
+    out = {}
+    for y, k in zip(years, fields):
+        try:
+            out[y] = round(float(str(r.get(k, "")).replace("%", "").replace(",", "")), 4)
+        except ValueError:
+            pass
+    return {"src": r.get(src_key) or "", "years": out} if out else None
+
+
+def save_ror(fid, data):
+    os.makedirs(ROR_DIR, exist_ok=True)
+    with open(os.path.join(ROR_DIR, fid + ".json"), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump({**data, "at": datetime.now(TW).strftime("%Y-%m-%d")}, fh, ensure_ascii=False, separators=(",", ":"))
+
+
 def main():
     if not os.path.exists(LIST):
         sys.exit("沒有 backfill.txt")
-    want = {}
+    want, all_years = {}, 0
     with open(LIST, encoding="utf-8") as f:
         for line in f:
             parts = line.split("#", 1)[0].split()
             if not parts:
                 continue
             years = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else YEARS
+            if parts[0].upper() == "ALL":
+                all_years = max(all_years, years)
+                continue
             want[parts[0]] = max(years, want.get(parts[0], 0))
+    index = load_index()
+    if all_years:
+        # 最近還有淨值的先補；停止申報超過一年的（多半已清算或合併）略過
+        cutoff = (date.today() - timedelta(days=365)).isoformat()
+        alive = sorted((f for f in index.values() if f["kind"] in ("境內", "境外") and str(f.get("date") or "") >= cutoff),
+                       key=lambda f: str(f.get("date") or ""), reverse=True)
+        for f in alive:
+            want[f["id"]] = max(all_years, want.get(f["id"], 0))
     ids = list(want)
     done = json.load(open(DONE, encoding="utf-8")) if os.path.exists(DONE) else {}
     # 沒補過、上次失敗、或這次要補的年數比上次多，才查
     # 境外基金另外要有配息紀錄（div），舊的回補紀錄沒有就補一次
-    todo = [i for i in ids if "--force" in sys.argv or i not in done or not done[i].get("ok")
-            or want[i] > done[i].get("years", 2) or (i.startswith("F-") and "div" not in done[i])]
+    # 失敗過的（觀測站查無資料）一週後才重試，避免每次都卡在同一批
+    week_ago = (datetime.now(TW) - timedelta(days=7)).strftime("%Y-%m-%d %H:%M")
+    todo = [i for i in ids if "--force" in sys.argv or i not in done
+            or (not done[i].get("ok") and done[i].get("at", "") < week_ago)
+            or (done[i].get("ok") and (want[i] > done[i].get("years", 2) or (i.startswith("F-") and "div" not in done[i])
+                                       or "ror" not in done[i]))]
     print(f"清單 {len(ids)} 檔，這次要補 {len(todo)} 檔")
     if not todo:
         return
-    index = load_index()
+    budget = time.time() + 60 * float(os.environ.get("BUDGET_MIN", "100"))
     try:  # 先拿 cookie；首頁偶爾很慢（115/12/04 逾時過），拿不到也能直接查
         opener.open(urllib.request.Request(SITE + "/", headers={"User-Agent": HEAD["User-Agent"]}), timeout=60).read()
     except Exception as e:
         print(f"（首頁連線失敗，略過：{e}）")
     end = date.today()
-    for fid in todo:
+
+    def save_done():
+        with open(DONE, "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(done, fh, ensure_ascii=False, indent=1, sort_keys=True)
+
+    for n, fid in enumerate(todo):
+        if time.time() > budget:
+            print(f"時間到，這次先補到這裡（還剩 {len(todo) - n} 檔，下次排程接著補）")
+            break
+        if n and n % 50 == 0:
+            save_done()
         start = end.replace(year=end.year - want[fid])
         f = index.get(fid)
         if not f:
@@ -252,8 +327,16 @@ def main():
                 if divs:
                     save_div(fid, divs)
                 print(f"  配息 {len(divs)} 筆" + (f"（{min(divs)} ～ {max(divs)}）" if divs else "（這段期間沒有配息，或為累積型）"))
-    with open(DONE, "w", encoding="utf-8", newline="\n") as fh:
-        json.dump(done, fh, ensure_ascii=False, indent=1, sort_keys=True)
+        try:
+            ror = annual_returns(f)
+        except Exception as e:
+            ror = None
+            print(f"  ！年度報酬查詢失敗：{e}")
+        done[fid]["ror"] = bool(ror)
+        if ror:
+            save_ror(fid, ror)
+            print("  年度報酬（含息）" + "、".join(f"{y} {v:+.2f}%" for y, v in sorted(ror["years"].items())))
+    save_done()
     print(f"共查詢觀測站 {calls} 次")
 
 

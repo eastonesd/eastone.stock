@@ -1,8 +1,11 @@
-# 東石診股：回補指定基金的近兩年歷史淨值（清單在 data/funds/backfill.txt）
+# 東石診股：回補基金歷史淨值、配息與年度含息報酬（清單在 data/funds/backfill.txt；「ALL 5」＝全部基金補 5 年）
+# 全部基金一次跑不完，每 2 小時接著跑一段（每段最多 95 分鐘），補完之後每次只檢查一下就結束
 name: 基金歷史淨值回補
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "23 */2 * * *"
   push:
     branches: [main]
     paths: ["data/funds/backfill.txt", "tools/fund_backfill.py", ".github/workflows/fund-backfill.yml"]
@@ -17,7 +20,7 @@ concurrency:
 jobs:
   backfill:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 115
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,7 +36,7 @@ jobs:
           for i in 1 2 3; do
             git fetch -q origin main && git reset -q --hard origin/main
             python tools/fund_nav.py
-            python tools/fund_backfill.py
+            BUDGET_MIN=95 python tools/fund_backfill.py
             git add data/funds
             if git diff --cached --quiet; then echo "沒有變動"; exit 0; fi
             git commit -q -m "基金歷史淨值回補 $(TZ=Asia/Taipei date '+%Y-%m-%d %H:%M')"
