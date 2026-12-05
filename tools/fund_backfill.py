@@ -276,6 +276,7 @@ def main():
     except Exception as e:
         print(f"（首頁連線失敗，略過：{e}）")
     end = date.today()
+    remaining = 0
 
     def save_done():
         with open(DONE, "w", encoding="utf-8", newline="\n") as fh:
@@ -284,6 +285,7 @@ def main():
     for n, fid in enumerate(todo):
         if time.time() > budget:
             print(f"時間到，這次先補到這裡（還剩 {len(todo) - n} 檔，下次排程接著補）")
+            remaining = len(todo) - n
             break
         if n and n % 50 == 0:
             save_done()
@@ -337,6 +339,9 @@ def main():
             save_ror(fid, ror)
             print("  年度報酬（含息）" + "、".join(f"{y} {v:+.2f}%" for y, v in sorted(ror["years"].items())))
     save_done()
+    # 給 workflow 判斷要不要馬上接著跑下一段
+    with open(os.environ.get("REMAINING_FILE", os.devnull), "w") as fh:
+        fh.write(str(remaining))
     print(f"共查詢觀測站 {calls} 次")
 
 

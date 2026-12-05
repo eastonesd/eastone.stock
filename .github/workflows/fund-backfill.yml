@@ -1,5 +1,5 @@
 # 東石診股：回補基金歷史淨值、配息與年度含息報酬（清單在 data/funds/backfill.txt；「ALL 5」＝全部基金補 5 年）
-# 全部基金一次跑不完，每 2 小時接著跑一段（每段最多 95 分鐘），補完之後每次只檢查一下就結束
+# 全部基金一次跑不完：每段最多 95 分鐘，還沒補完就自動接著觸發下一段（排程每 2 小時是備援）；補完之後每次只檢查一下就結束
 name: 基金歷史淨值回補
 
 on:
@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: fund-nav
@@ -36,7 +37,7 @@ jobs:
           for i in 1 2 3; do
             git fetch -q origin main && git reset -q --hard origin/main
             python tools/fund_nav.py
-            BUDGET_MIN=95 python tools/fund_backfill.py
+            REMAINING_FILE=/tmp/remaining BUDGET_MIN=95 python tools/fund_backfill.py
             git add data/funds
             if git diff --cached --quiet; then echo "沒有變動"; exit 0; fi
             git commit -q -m "基金歷史淨值回補 $(TZ=Asia/Taipei date '+%Y-%m-%d %H:%M')"
@@ -44,3 +45,11 @@ jobs:
             echo "推送衝突，重來一次"; sleep 10
           done
           exit 1
+      - name: 還沒補完就接著跑下一段
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(cat /tmp/remaining 2>/dev/null || echo 0)
+          echo "還剩 $n 檔"
+          if [ "$n" -gt 0 ]; then gh workflow run fund-backfill.yml -R "$GITHUB_REPOSITORY" --ref main; fi
