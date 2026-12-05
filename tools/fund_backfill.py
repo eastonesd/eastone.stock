@@ -34,7 +34,7 @@ LIST = os.path.join(FUNDS, "backfill.txt")
 DONE = os.path.join(FUNDS, "backfill_done.json")
 SITE = "https://www.fundclear.com.tw"
 YEARS = 2          # 沒寫年數時的預設值
-PAUSE = 2.0
+PAUSE = 1.0
 TW = timezone(timedelta(hours=8))
 
 jar = http.cookiejar.CookieJar()
