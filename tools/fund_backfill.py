@@ -34,7 +34,7 @@ LIST = os.path.join(FUNDS, "backfill.txt")
 DONE = os.path.join(FUNDS, "backfill_done.json")
 SITE = "https://www.fundclear.com.tw"
 YEARS = 2          # 沒寫年數時的預設值
-PAUSE = 1.0
+PAUSE = 1.5
 TW = timezone(timedelta(hours=8))
 
 jar = http.cookiejar.CookieJar()
@@ -58,6 +58,10 @@ def post(path, body):
             if e.code in (400, 404):
                 return None
             err = e
+            if e.code in (429, 502, 503, 504):   # 觀測站忙線：等久一點再試，別一直敲
+                print(f"  （觀測站忙線 {e.code}，等 {60 * (i + 1)} 秒）")
+                time.sleep(60 * (i + 1))
+                continue
         except Exception as e:  # 網路不穩
             err = e
         time.sleep(10 * (i + 1))
