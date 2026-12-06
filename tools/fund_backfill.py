@@ -90,6 +90,25 @@ def load_index():
 
 _orgs = None
 _names = {}
+# 級別清單快取（同一檔基金的各級別共用；存檔後下一段直接沿用，不用每檔重查）
+CLS_CACHE = os.path.join(FUNDS, "offshore_classes.json")
+try:
+    _cls = json.load(open(CLS_CACHE, encoding="utf-8"))
+except (OSError, ValueError):
+    _cls = {}
+
+
+def classes(org, fund_code):
+    k = f"{org}|{fund_code}"
+    if k not in _cls:
+        _cls[k] = [c.get("value") for c in (post("/api/offshore/common-select/fund-class-selection",
+                                                  {"organizeCode": org, "fundCode": fund_code, "all": False}) or [])]
+    return _cls[k]
+
+
+def save_cls():
+    with open(CLS_CACHE, "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(_cls, fh, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
 
 
 def offshore_codes(f):
@@ -120,10 +139,12 @@ def offshore_codes(f):
     cname = key(f["name"])
     cands = sorted([n for n in _names[org] if key(n["name"]) and cname.startswith(key(n["name"]))], key=lambda n: -len(n["name"]))
     cands += [n for n in _names[org] if n not in cands]
-    for n in cands[:6]:
-        cls = post("/api/offshore/common-select/fund-class-selection",
-                   {"organizeCode": org, "fundCode": n["value"], "all": False}) or []
-        if any(c.get("value") == class_code for c in cls):
+    # 先看快取裡已知的級別清單（不花查詢），再查名稱最像的前 12 檔
+    for n in cands:
+        if class_code in _cls.get(f"{org}|{n['value']}", []):
+            return {"organizeCode": org, "fundCode": n["value"], "fundClassCode": class_code}
+    for n in cands[:12]:
+        if class_code in classes(org, n["value"]):
             return {"organizeCode": org, "fundCode": n["value"], "fundClassCode": class_code}
     return None
 
@@ -269,6 +290,8 @@ def main():
     week_ago = (datetime.now(TW) - timedelta(days=7)).strftime("%Y-%m-%d %H:%M")
     todo = [i for i in ids if "--force" in sys.argv or i not in done
             or (not done[i].get("ok") and done[i].get("at", "") < week_ago)
+            # 115/12/06 16:30 前因只試 6 個名稱而找不到代碼的，改版後重查一次
+            or (not done[i].get("ok") and "代碼" in done[i].get("why", "") and done[i].get("at", "") < "2026-12-06 16:30")
             or (done[i].get("ok") and (want[i] > done[i].get("years", 2) or (i.startswith("F-") and "div" not in done[i])
                                        or "ror" not in done[i]))]
     print(f"清單 {len(ids)} 檔，這次要補 {len(todo)} 檔")
@@ -283,6 +306,7 @@ def main():
     remaining = 0
 
     def save_done():
+        save_cls()
         with open(DONE, "w", encoding="utf-8", newline="\n") as fh:
             json.dump(done, fh, ensure_ascii=False, indent=1, sort_keys=True)
 
