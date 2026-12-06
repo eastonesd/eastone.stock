@@ -1,4 +1,5 @@
-exdate,amount,income_pct,capital_pct
+exdate,amount
+2026-05-21,63
 2026-06-24,63,100,0
 2026-07-21,63,100,0
 2026-08-21,63,100,0
