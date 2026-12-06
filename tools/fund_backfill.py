@@ -325,7 +325,9 @@ def main():
         try:
             hist, why = history(f, start, end)
         except Exception as e:
+            # 觀測站對這檔一直回錯誤：記成失敗，一週後再試（不然「還剩 N 檔」永遠不歸零，會一直自動接力）
             print(f"！{fid} {f['name']}：{e}")
+            done[fid] = {"ok": False, "why": f"查詢錯誤：{str(e)[:80]}", "at": datetime.now(TW).strftime("%Y-%m-%d %H:%M")}
             continue
         if not hist:
             print(f"！{fid} {f['name']}：{why}")
