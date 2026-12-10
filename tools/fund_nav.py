@@ -41,7 +41,7 @@ def fetch(url, tries=4):
     last = None
     for i in range(tries):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "eastone-stock-fund-nav/1.0 (+https://eastonesd.github.io/eastone.stock/)"})
+            req = urllib.request.Request(url, headers={"User-Agent": "eastone-stock-fund-nav/1.0 (+https://eastonesd.github.io/stock/)"})
             with urllib.request.urlopen(req, timeout=60) as r:
                 return r.read()
         except Exception as e:  # 網路不穩就重試

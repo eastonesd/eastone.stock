@@ -39,7 +39,7 @@ TW = timezone(timedelta(hours=8))
 
 jar = http.cookiejar.CookieJar()
 opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-HEAD = {"User-Agent": "Mozilla/5.0 (eastone-stock fund backfill; +https://eastonesd.github.io/eastone.stock/)",
+HEAD = {"User-Agent": "Mozilla/5.0 (eastone-stock fund backfill; +https://eastonesd.github.io/stock/)",
         "Accept": "application/json", "Content-Type": "application/json",
         "Origin": SITE, "Referer": SITE + "/"}
 calls = 0
